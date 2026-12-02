@@ -55,6 +55,16 @@ export function createAudio() {
       blip(660, 990, 0.1, 'sine', 0.16);
       window.setTimeout(() => blip(990, 1320, 0.12, 'sine', 0.14), 70);
     },
+    // The surge: a quick rising run of notes, brighter than a prism.
+    surge() {
+      blip(523, 784, 0.09, 'square', 0.08);
+      window.setTimeout(() => blip(784, 1046, 0.09, 'square', 0.08), 60);
+      window.setTimeout(() => blip(1046, 1568, 0.14, 'square', 0.08), 120);
+    },
+    // A graze is a whisper of a blip: noted, not celebrated.
+    graze() {
+      blip(1500, 1900, 0.05, 'sine', 0.06);
+    },
     hit() {
       blip(220, 55, 0.28, 'sawtooth', 0.2);
     },

@@ -8,7 +8,10 @@ import {
   COLORS,
   COMBO_MAX,
   COMBO_STEP,
+  DOUBLE_TIME,
   FALL_PER_WAVE,
+  GRAZE_BAND,
+  GRAZE_POINTS,
   LIVES,
   MINE_R,
   MINE_SHARE,
@@ -19,18 +22,25 @@ import {
   PRISM_EVERY,
   PRISM_R,
   PRISM_SCORE,
+  SKIFF_ACCEL,
   SKIFF_H,
   SKIFF_MOUSE_SPEED,
   SKIFF_SPEED,
   SKIFF_W,
   SKIFF_Y,
   SPAWN_FLOOR,
+  SURGE_AT,
+  SURGE_EVERY,
+  SURGE_R,
+  SURGE_SCORE,
   VIEW_H,
   VIEW_W,
 } from './config.js';
 
 export const EVENT_CATCH = 'catch';
 export const EVENT_PRISM = 'prism';
+export const EVENT_SURGE = 'surge';
+export const EVENT_GRAZE = 'graze';
 export const EVENT_HIT = 'hit';
 export const EVENT_MISS = 'miss';
 export const EVENT_WAVE = 'wave';
@@ -47,8 +57,14 @@ export function createWorld(random) {
     caught: 0,
     missed: 0,
     prisms: 0,
+    grazes: 0,
     skiffX: VIEW_W / 2,
+    skiffV: 0,
     skiffTilt: 0,
+    doubleT: 0, // seconds of double points left, from a surge catch
+    banner: '',
+    bannerT: 0,
+    bannerColor: COLORS.hud,
     invuln: 0,
     hitStop: 0,
     shake: 0,
@@ -58,6 +74,7 @@ export function createWorld(random) {
     orbs: [],
     mines: [],
     particles: [],
+    rings: [], // expanding catch rings, pure feedback
     floaters: [], // score popups that rise and fade
     stars: [],
     over: false,
@@ -95,6 +112,19 @@ export function createWorld(random) {
     state.spawnCount += 1;
     const wave = state.wave;
     const speed = fallSpeed() * random.range(0.85, 1.2);
+    if (state.spawnCount % SURGE_EVERY === SURGE_AT) {
+      // The surge orb: slower, golden, worth chasing through the mines.
+      state.orbs.push({
+        kind: 'surge',
+        x: random.range(70, VIEW_W - 70),
+        y: -30,
+        vy: speed * 0.82,
+        vx: 0,
+        r: SURGE_R,
+        spin: 0,
+      });
+      return;
+    }
     if (state.spawnCount % PRISM_EVERY === 0) {
       state.orbs.push({
         kind: 'prism',
@@ -176,11 +206,23 @@ export function createWorld(random) {
     state.floaters.push({ x, y, text, color, life: 0.9, max: 0.9 });
   }
 
+  function ring(x, y, color, big) {
+    state.rings.push({ x, y, r: big ? 16 : 9, life: big ? 0.5 : 0.35, max: big ? 0.5 : 0.35, color });
+  }
+
   function catchValue(kind) {
-    const base = kind === 'prism' ? PRISM_SCORE : ORB_SCORE;
+    const base = kind === 'prism' ? PRISM_SCORE : kind === 'surge' ? SURGE_SCORE : ORB_SCORE;
     // The multiplier is the streak itself: the first catch pays x1, the
-    // eighth consecutive catch pays x8, and it caps there.
-    return base * Math.max(1, Math.min(state.combo, COMBO_MAX));
+    // eighth consecutive catch pays x8, and it caps there. While a surge
+    // runs, everything pays double on top.
+    const streak = base * Math.max(1, Math.min(state.combo, COMBO_MAX));
+    return state.doubleT > 0 ? streak * 2 : streak;
+  }
+
+  function announce(text, color) {
+    state.banner = text;
+    state.bannerColor = color;
+    state.bannerT = 1.6;
   }
 
   function resetRun() {
@@ -192,7 +234,12 @@ export function createWorld(random) {
     state.caught = 0;
     state.missed = 0;
     state.prisms = 0;
+    state.grazes = 0;
     state.skiffX = VIEW_W / 2;
+    state.skiffV = 0;
+    state.doubleT = 0;
+    state.banner = '';
+    state.bannerT = 0;
     state.invuln = 0;
     state.hitStop = 0;
     state.shake = 0;
@@ -202,6 +249,7 @@ export function createWorld(random) {
     state.orbs = [];
     state.mines = [];
     state.particles = [];
+    state.rings = [];
     state.floaters = [];
     state.over = false;
   }
@@ -223,25 +271,46 @@ export function createWorld(random) {
         return events;
       }
 
-      // Steering: keys move at a fixed speed, the pointer pulls the skiff
-      // toward itself; either way the skiff tilts into the turn.
+      // Steering: the pointer pulls the skiff toward itself; the keys lean
+      // it into a run — velocity builds under SKIFF_ACCEL and bleeds off
+      // when the key lifts, so the skiff has weight but still answers in
+      // the same frame. Either way it tilts into the turn.
       const half = SKIFF_W / 2;
       const target = pointerTarget;
       if (target !== null && target !== undefined) {
         const next = state.skiffX + (target - state.skiffX) * Math.min(1, SKIFF_MOUSE_SPEED * dt);
-        state.skiffTilt = (next - state.skiffX) * 0.06;
+        state.skiffV = (next - state.skiffX) / Math.max(dt, 0.001);
         state.skiffX = next;
       } else if (steer !== 0) {
-        state.skiffX += steer * SKIFF_SPEED * dt;
-        state.skiffTilt = steer * 0.22;
+        state.skiffV += steer * SKIFF_ACCEL * dt;
+        state.skiffV = Math.max(-SKIFF_SPEED, Math.min(SKIFF_SPEED, state.skiffV));
+        state.skiffX += state.skiffV * dt;
       } else {
-        state.skiffTilt *= 0.86;
+        state.skiffV -= state.skiffV * Math.min(1, 11 * dt);
+        if (Math.abs(state.skiffV) < 4) state.skiffV = 0;
+        state.skiffX += state.skiffV * dt;
       }
+      state.skiffTilt = Math.max(-0.3, Math.min(0.3, state.skiffV * 0.00042));
       state.skiffX = Math.max(half + 8, Math.min(VIEW_W - half - 8, state.skiffX));
 
       if (state.invuln > 0) state.invuln -= dt;
+      if (state.doubleT > 0) state.doubleT = Math.max(0, state.doubleT - dt);
+      if (state.bannerT > 0) state.bannerT -= dt;
       if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 30);
       if (state.flash > 0) state.flash -= dt;
+
+      // The engine leaves a short trail of sparks under the hull.
+      state.particles.push({
+        x: state.skiffX + random.range(-7, 7),
+        y: SKIFF_Y + 12,
+        vx: random.range(-14, 14) - state.skiffV * 0.12,
+        vy: random.range(90, 150),
+        life: 0.3,
+        max: 0.3,
+        r: random.range(1.4, 2.6),
+        color: '#ff9a3c',
+      });
+      if (state.particles.length > 500) state.particles.splice(0, state.particles.length - 500);
 
       // Spawning keeps the sky busy at the wave's pace.
       state.spawnIn -= dt;
@@ -268,10 +337,21 @@ export function createWorld(random) {
           if (orb.kind === 'prism') {
             state.prisms += 1;
             burst(orb.x, orb.y, COLORS.prism, 18, 260);
+            ring(orb.x, orb.y, COLORS.prism, true);
             floater(orb.x, orb.y - 18, `+${value} PRISM`, COLORS.prism);
             events.push({ type: EVENT_PRISM, value });
+          } else if (orb.kind === 'surge') {
+            // The surge catch starts the double-points clock; the score it
+            // pays is its own, the clock is the prize.
+            state.doubleT = DOUBLE_TIME;
+            burst(orb.x, orb.y, COLORS.surge, 24, 300);
+            ring(orb.x, orb.y, COLORS.surge, true);
+            floater(orb.x, orb.y - 18, `+${value} DOUBLE!`, COLORS.surge);
+            announce('DOUBLE POINTS!', COLORS.surge);
+            events.push({ type: EVENT_SURGE, value });
           } else {
             burst(orb.x, orb.y, COLORS.orb, 10, 200);
+            ring(orb.x, orb.y, COLORS.orb, false);
             floater(orb.x, orb.y - 14, `+${value}`, COLORS.orb);
             events.push({ type: EVENT_CATCH, value, combo: state.combo });
           }
@@ -279,6 +359,7 @@ export function createWorld(random) {
           const wave = Math.floor(state.caught / COMBO_STEP) + 1;
           if (wave !== state.wave) {
             state.wave = wave;
+            announce(`WAVE ${wave}`, COLORS.hud);
             events.push({ type: EVENT_WAVE, wave });
           }
           continue;
@@ -313,6 +394,7 @@ export function createWorld(random) {
           state.shake = 9;
           state.flash = 0.5;
           burst(mine.x, mine.y, COLORS.mine, 22, 300);
+          ring(mine.x, mine.y, COLORS.mine, true);
           floater(state.skiffX, SKIFF_Y - 40, 'HIT!', COLORS.danger);
           events.push({ type: EVENT_HIT, lives: state.lives });
           if (state.lives <= 0) {
@@ -320,6 +402,17 @@ export function createWorld(random) {
             events.push({ type: EVENT_OVER, score: state.score });
           }
           continue;
+        }
+        // A mine that slips past the hull's edge without touching it pays
+        // the graze bonus, once per mine: risk, priced at +5.
+        if (!mine.grazed && mine.y > SKIFF_Y + CATCH_BAND && state.invuln <= 0) {
+          mine.grazed = true;
+          if (Math.abs(mine.x - state.skiffX) < half + MINE_R + GRAZE_BAND) {
+            state.grazes += 1;
+            state.score += GRAZE_POINTS;
+            floater(mine.x, SKIFF_Y - 58, `CLOSE +${GRAZE_POINTS}`, COLORS.surge);
+            events.push({ type: EVENT_GRAZE });
+          }
         }
         if (mine.y > VIEW_H + 40) state.mines.splice(i, 1);
       }
@@ -332,6 +425,10 @@ export function createWorld(random) {
         p.vy += 320 * dt;
         p.life -= dt;
         if (p.life <= 0) state.particles.splice(i, 1);
+      }
+      for (let i = state.rings.length - 1; i >= 0; i--) {
+        state.rings[i].life -= dt;
+        if (state.rings[i].life <= 0) state.rings.splice(i, 1);
       }
       for (let i = state.floaters.length - 1; i >= 0; i--) {
         const f = state.floaters[i];

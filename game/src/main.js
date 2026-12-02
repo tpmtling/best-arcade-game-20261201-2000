@@ -8,7 +8,7 @@
 // window.__shotReady for a screenshot.
 import { BEST_KEY, LIVES, STEP } from './config.js';
 import { createRandom } from './random.js';
-import { createWorld, EVENT_CATCH, EVENT_HIT, EVENT_OVER, EVENT_PRISM, EVENT_WAVE } from './world.js';
+import { createWorld, EVENT_CATCH, EVENT_GRAZE, EVENT_HIT, EVENT_OVER, EVENT_PRISM, EVENT_SURGE, EVENT_WAVE } from './world.js';
 import { ACTION_CONFIRM, ACTION_MUTE, ACTION_PAUSE, ACTION_RESTART, createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
@@ -72,6 +72,10 @@ function handleEvents(events) {
   for (const event of events) {
     if (event.type === EVENT_CATCH) audio.catch(event.combo);
     else if (event.type === EVENT_PRISM) audio.prism();
+    else if (event.type === EVENT_SURGE) {
+      audio.surge();
+      say('Surge caught: double points for 8 seconds.');
+    } else if (event.type === EVENT_GRAZE) audio.graze();
     else if (event.type === EVENT_HIT) audio.hit();
     else if (event.type === EVENT_WAVE) {
       audio.wave();
